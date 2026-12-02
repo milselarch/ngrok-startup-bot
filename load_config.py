@@ -10,6 +10,7 @@ class TelegramConfig(BaseModel):
 
 class Config(BaseModel):
     telegram: TelegramConfig
+    auto_start_endpoints: bool = True
 
 
 def load_config(config_path: str = 'config.yml') -> Config:

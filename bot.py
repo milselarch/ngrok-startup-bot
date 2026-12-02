@@ -1,3 +1,5 @@
+import textwrap
+
 import telegram
 
 from telegram import Update, Bot
@@ -20,8 +22,8 @@ class NgrokTelegramBot(object):
     def __init__(self, config_path='config.yml'):
         super().__init__()
         self.config_path = config_path
-        config = load_config(config_path)
-        self.tele_config = config.telegram
+        self.config = load_config(config_path)
+        self.tele_config = self.config.telegram
         self.ngrok_manager = NgrokManager()
 
         self.bot = None
@@ -53,20 +55,26 @@ class NgrokTelegramBot(object):
             Command.VIEW_ENDPOINTS, 'view ngrok endpoints'
         )])
 
-        self.ngrok_manager.start_endpoints_in_tmux()
-        connection_details_res = self.ngrok_manager.get_connection_details()
+        if self.config.auto_start_endpoints:
+            self.ngrok_manager.start_endpoints_in_tmux()
+            connection_details_res = self.ngrok_manager.get_connection_details()
 
-        if not connection_details_res.is_ok():
-            err_msg = "Failed to get connection details from ngrok."
-            await self.broadcast(err_msg)
-            raise ValueError(err_msg)
+            if not connection_details_res.is_ok():
+                err_msg = "Failed to get connection details from ngrok."
+                await self.broadcast(err_msg)
+                raise ValueError(err_msg)
 
-        connection_details = connection_details_res.unwrap()
-        after_start_message = (
-            "Ngrok endpoints started successfully.\n"
-            f"Connection details:\n{connection_details}"
-        )
-        await self.broadcast(after_start_message)
+            connection_details = connection_details_res.unwrap()
+            after_start_message = (
+                "Ngrok endpoints started successfully.\n"
+                f"Connection details:\n{connection_details}"
+            )
+            await self.broadcast(after_start_message)
+        else:
+            await self.broadcast(textwrap.dedent(f"""
+                Ngrok endpoints configured to not auto-start on bot startup.
+                You can start them with the command: /{Command.START_ENDPOINTS}
+            """))
 
     async def broadcast(self, message):
         for chat_id in self.tele_config.allowed_chat_ids:
