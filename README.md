@@ -1,6 +1,6 @@
 Setup a service to automatically startup ngrok connections, and this 
 Telegram bot will tell you what the created ngrok connections are on startup + 
-let you read what ngrok connections you have via the `/view_tunnels` command.
+let you read what ngrok connections you have via the `/view_endpoints` command.
 
 This project uses python3.12 and ngrok v3  
 
@@ -32,3 +32,15 @@ and activate it using:
 1. `sudo systemctl daemon-reload`
 2. `sudo systemctl start ngrok-bot`
 3. `sudo systemctl enable ngrok-bot`
+
+## TODO:
+
+## todos done
+- YAML Ngrok config on whether to start (run?) on startup
+- pass in the name of tmux session to run Ngrok sessions in, in config
+- port to v3 Ngrok API 
+- list existing tunnels
+- command to /start_endpoints
+- command to /stop_endpoints
+- `/restart_endpoints` and `/view_endpoints
+- make sure command to get tunnels checks if Ngrok tmux is up

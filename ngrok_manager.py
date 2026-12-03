@@ -5,6 +5,7 @@ import time
 from result import Ok, Err, Result
 from typing import List, Dict
 from requests.exceptions import RequestException
+from load_config import DEFAULT_SESSION_NAME
 
 
 class NgrokNotRunningError(RuntimeError):
@@ -13,15 +14,25 @@ class NgrokNotRunningError(RuntimeError):
 
 class NgrokManager(object):
     def __init__(
-        self, session_name: str = "ngrok_session",
+        self, session_name: str = DEFAULT_SESSION_NAME,
         config_path: str = ""
     ):
         self.session_name = session_name
         self.config_path = config_path
         self.process = None
 
+    def load_is_running(self) -> bool:
+        return (
+            self.get_has_process() and
+            self.load_is_ngrok_running() and
+            self.check_if_session_running()
+        )
+
+    def get_has_process(self) -> bool:
+        return self.process is not None
+
     @staticmethod
-    def load_is_running() -> bool:
+    def load_is_ngrok_running() -> bool:
         try:
             response = requests.get(
                 "http://localhost:4040/api/endpoints", timeout=2
@@ -45,22 +56,33 @@ class NgrokManager(object):
         except RequestException as e:
             return Err(e)
 
-    def start_endpoints_in_tmux(self) -> bool:
-        if self.load_is_running():
-            return True
-
-        ngrok_cmd = "ngrok start --all"
-        if self.config_path:
-            ngrok_cmd += f" --config {self.config_path}"
-
+    def check_if_session_running(self) -> bool:
         # Check if session already exists
         check_session = subprocess.run(
             ["tmux", "has-session", "-t", self.session_name],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL
         )
+        return check_session.returncode == 0
 
-        if check_session.returncode == 0:
+    def start_endpoints_in_tmux(self) -> Result[bool, None]:
+        """
+        Starts all Ngrok endpoints in a new tmux session.
+        The tmux client process is kept in self.process.
+        :return:
+            Ok(True) - endpoint was already running
+            Ok(False) - endpoint was started successfully
+            Err(None) - failed to start endpoint
+        """
+        if self.load_is_running():
+            return Ok(True)
+
+        ngrok_cmd = "ngrok start --all"
+        if self.config_path:
+            ngrok_cmd += f" --config {self.config_path}"
+
+        is_session_running = self.check_if_session_running()
+        if is_session_running:
             # Kill existing session
             subprocess.run(
                 ["tmux", "kill-session", "-t", self.session_name],
@@ -70,69 +92,67 @@ class NgrokManager(object):
 
         # Create a new tmux session with ngrok
         try:
-            subprocess.run([
-                "tmux", "new-session", "-d", "-s",
-                self.session_name, ngrok_cmd
-            ], check=True)
-
-            # Wait for ngrok to initialize
-            time.sleep(3)
-            return self.load_is_running()
-        except Exception as e:
-            print(f"Failed to start ngrok in tmux: {e}")
-            return False
-
-    def start_endpoints(self, config_path: str = "") -> bool:
-        """
-        Start all ngrok endpoints defined in config
-        """
-        if self.load_is_running():
-            return True
-
-        cmd = ["ngrok", "start", "--all"]
-        if config_path:
-            cmd.extend(["--config", config_path])
-
-        try:
             self.process = subprocess.Popen(
-                cmd,
+                [
+                    "tmux", "new-session", "-d", "-s",
+                    self.session_name, ngrok_cmd
+                ],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL
             )
-            # Wait for ngrok to initialize
-            time.sleep(3)
-            return self.load_is_running()
+
+            return_code = self.process.wait(timeout=10)
         except Exception as e:
-            print(f"Failed to start ngrok: {e}")
-            return False
+            print(f"Failed to start ngrok in tmux: {e}")
+            self.process = None
+            return Err(None)
+
+        if return_code != 0:
+            print(f"Failed to create tmux session (exit code {return_code})")
+            self.process = None
+            return Err(None)
+
+        # Wait for ngrok to initialize
+        for _ in range(20):
+            if self.load_is_running():
+                return Ok(False)
+
+            time.sleep(0.5)
+
+        print("ngrok did not become reachable after starting in tmux")
+        return Err(None)
 
     def stop_endpoints(self) -> bool:
-        """Stop all running ngrok endpoints"""
+        """
+        Stop all running Ngrok endpoints
+        """
+        was_process_running = self.load_is_running()
+
         try:
-            if self.process:
-                self.process.terminate()
+            # ngrok runs inside the tmux session, so kill the session
+            subprocess.run(
+                ["tmux", "kill-session", "-t", self.session_name],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL
+            )
+            if self.process is not None:
                 self.process.wait(timeout=5)
                 self.process = None
-            else:
-                # Try to kill any existing ngrok processes
-                subprocess.run(
-                    ["pkill", "ngrok"],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL
-                )
 
-            return not self.load_is_running()
+            assert not self.load_is_running()
         except Exception as e:
             print(f"Failed to stop ngrok: {e}")
             return False
 
-    def restart_endpoints(self, config_path: str = "") -> bool:
+        return was_process_running
+
+    def restart_endpoints(self) -> Result[bool, None]:
         """
-        Restart all ngrok endpoints
+        Restart all Ngrok endpoints
         """
         self.stop_endpoints()
         time.sleep(1)
-        return self.start_endpoints(config_path)
+        return self.start_endpoints_in_tmux()
 
     def get_connection_details(
         self,
